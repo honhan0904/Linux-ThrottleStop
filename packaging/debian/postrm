@@ -1,0 +1,5 @@
+#!/bin/sh
+set -e
+if [ "$1" = "purge" ]; then rm -rf /etc/tslinux /var/lib/tslinux /var/log/tslinux; fi
+if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+exit 0

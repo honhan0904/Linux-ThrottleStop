@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TSLinux
+Comment=ThrottleStop-style CPU tuning (undervolt, power limits)
+Exec=/usr/bin/tslinux-gui
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Settings;

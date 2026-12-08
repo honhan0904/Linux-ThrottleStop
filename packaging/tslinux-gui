@@ -1,0 +1,5 @@
+#!/bin/sh
+# Opens the GUI as root (needed for MSR access) on X11 or Wayland/XWayland.
+if [ "$(id -u)" -eq 0 ]; then exec python3 /opt/tslinux/tslinux.py gui "$@"; fi
+command -v xhost >/dev/null 2>&1 && xhost +SI:localuser:root >/dev/null 2>&1
+exec pkexec /opt/tslinux/tslinux-root-gui "$DISPLAY" "$XAUTHORITY" "$@"

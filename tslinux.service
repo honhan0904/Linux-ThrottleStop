@@ -1,0 +1,13 @@
+[Unit]
+Description=TSLinux - apply CPU tuning profile (undervolt, power limits) and keep it applied
+After=multi-user.target systemd-modules-load.service
+
+[Service]
+Type=simple
+ExecStartPre=-/sbin/modprobe msr
+ExecStart=/usr/bin/python3 /opt/tslinux/tslinux.py daemon --boot
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
