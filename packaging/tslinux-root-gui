@@ -2,7 +2,8 @@
 # Runs as root (via pkexec). Starts the Material 3 app if it is installed, else the Tk fallback.
 export DISPLAY="$1" XAUTHORITY="$2"; shift 2
 export GDK_BACKEND=x11 NO_AT_BRIDGE=1
+unset LD_LIBRARY_PATH PYTHONHOME PYTHONPATH  # the bundled app ships its own Python
 if [ -x /opt/tslinux/app/tslinux ]; then
-  exec /opt/tslinux/app/tslinux "$@"
+  cd /opt/tslinux/app && exec ./tslinux "$@"
 fi
 exec python3 /opt/tslinux/tslinux.py gui "$@"
