@@ -60,7 +60,10 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: make app
       - name: Bundle contents
-        run: ls -la ui/build/linux
+        run: |
+          ls -la ui/build/linux
+          find ui/build/linux -maxdepth 4 | head -80
+          find ui/build/linux -name "_socket*" -o -name "lib-dynload" -o -name "*.zip" | head -20
       - name: Screenshots of the built app (simulated CPU, Xvfb)
         continue-on-error: true
         run: |
@@ -70,7 +73,7 @@ jobs:
           Xvfb :99 -screen 0 1400x900x24 >/dev/null 2>&1 &
           sleep 3
           run() {  # $1 view index, $2 theme, $3 output name
-            TSLINUX_START_VIEW=$1 TSLINUX_THEME=$2 ui/build/linux/tslinux >"shots/$3.log" 2>&1 &
+            (cd ui/build/linux && TSLINUX_START_VIEW=$1 TSLINUX_THEME=$2 exec ./tslinux) >"shots/$3.log" 2>&1 &
             pid=$!; sleep 14
             import -window root -crop 1320x860+0+0 -resize 75% -quality 82 "shots/$3.jpg" || true
             kill $pid 2>/dev/null; sleep 2; tail -5 "shots/$3.log"
