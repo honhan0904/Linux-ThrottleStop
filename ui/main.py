@@ -75,11 +75,17 @@ class UI:
         self.c.on_hotkey_show = self.toggle_window
         self.c.on_turned = self.update_power_button
         self.o = self.c.opts
+        if os.environ.get("TSLINUX_THEME") in THEME_MODES:  # for screenshots / testing
+            self.o["theme_mode"] = os.environ["TSLINUX_THEME"]
         self.setup_page()
         self.build()
         self.load_profile()
         self.c.start()
         self.update_power_button()
+        sv = os.environ.get("TSLINUX_START_VIEW", "")
+        if sv.isdigit() and int(sv) < len(self.views):
+            self.rail.selected_index = int(sv)
+            self.on_nav(type("E", (), {"control": self.rail})())
         if start_loop:
             threading.Thread(target=self.loop, daemon=True).start()
 
@@ -220,7 +226,7 @@ class UI:
                              ft.Text(self.ctl.model, size=12, color=ft.Colors.ON_SURFACE_VARIANT)], spacing=0),
             actions=[self.profile_seg, ft.Container(width=12), self.theme_btn, ft.Container(width=4),
                      ft.Container(self.power_btn, padding=ft.padding.only(right=16))],
-            bgcolor=ft.Colors.SURFACE_CONTAINER, toolbar_height=64)
+            bgcolor=ft.Colors.with_opacity(0.06, ft.Colors.PRIMARY), toolbar_height=64)
 
         self.views = [self.build_dashboard(), self.build_tune(), self.build_fivr(), self.build_tpl(),
                       self.build_voltage(), self.build_limits(), self.build_cstates(), self.build_bench(),
@@ -229,7 +235,7 @@ class UI:
         self.rail = ft.NavigationRail(
             selected_index=0, label_type=ft.NavigationRailLabelType.ALL, min_width=92, group_alignment=-0.9,
             destinations=[ft.NavigationRailDestination(icon=i, selected_icon=s, label=t) for t, i, s in NAV],
-            on_change=self.on_nav, bgcolor=ft.Colors.SURFACE_CONTAINER_LOW)
+            on_change=self.on_nav, bgcolor=ft.Colors.with_opacity(0.03, ft.Colors.PRIMARY))
         self.content = ft.Container(self.views[0], expand=True, padding=ft.padding.symmetric(horizontal=28, vertical=20))
 
         self.badges = {k: self.badge(t) for k, t in INDICATORS}
@@ -237,9 +243,9 @@ class UI:
                                    overflow=ft.TextOverflow.ELLIPSIS, max_lines=1)
         self.bat_text = ft.Text("", size=12, color=ft.Colors.ON_SURFACE_VARIANT)
         status = ft.Container(
-            ft.Row([*self.badges.values(), ft.VerticalDivider(width=12), self.status_text, self.bat_text],
+            ft.Row([*self.badges.values(), ft.Container(width=10), self.status_text, self.bat_text],
                    spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            padding=ft.padding.symmetric(horizontal=16, vertical=8), bgcolor=ft.Colors.SURFACE_CONTAINER)
+            padding=ft.padding.symmetric(horizontal=16, vertical=8), bgcolor=ft.Colors.with_opacity(0.06, ft.Colors.PRIMARY))
         p.add(ft.Column([ft.Row([self.rail, ft.VerticalDivider(width=1), self.content], expand=True, spacing=0),
                          status], expand=True, spacing=0))
 
@@ -699,15 +705,15 @@ class UI:
                 left_axis=ft.ChartAxis(labels_size=48, title=ft.Text(unit, size=11), title_size=18),
                 bottom_axis=ft.ChartAxis(labels_size=0, show_labels=False),
                 horizontal_grid_lines=ft.ChartGridLines(color=ft.Colors.OUTLINE_VARIANT, width=0.5),
-                height=200, min_x=0, max_x=150, interactive=True, expand=True)
+                height=200, min_x=0, max_x=150, interactive=True)
         self.vchart = chart(ft.Colors.PRIMARY, "V")
         self.fchart = chart(ft.Colors.TERTIARY, "×100 MHz")
         return self.view("Voltage", "Điện áp thực CPU báo (MSR 0x198) và offset FIVR mà CPU đang dùng.", [
             ft.ResponsiveRow([
                 self.card("VID theo nhân", ft.Icons.ELECTRIC_BOLT, [
-                    self.vtable, ft.TextButton("Reset Min/Max", icon=ft.Icons.RESTART_ALT,
+                    ft.Row([self.vtable], scroll=ft.ScrollMode.AUTO), ft.TextButton("Reset Min/Max", icon=ft.Icons.RESTART_ALT,
                                                on_click=lambda e: self.c.mon.reset_max())], col={"xs": 12, "lg": 6}),
-                self.card("FIVR đang dùng", ft.Icons.BOLT, [self.ptable, self.vbat], col={"xs": 12, "lg": 6})],
+                self.card("FIVR đang dùng", ft.Icons.BOLT, [ft.Row([self.ptable], scroll=ft.ScrollMode.AUTO), self.vbat], col={"xs": 12, "lg": 6})],
                 spacing=12, run_spacing=12),
             self.card("VID cao nhất theo thời gian", ft.Icons.SHOW_CHART, [self.vchart],
                       sub="khi undervolt có tác dụng, đường này thấp hơn ở cùng mức xung"),
@@ -729,7 +735,7 @@ class UI:
                              column_spacing=40, heading_row_height=40, data_row_min_height=36, data_row_max_height=36)
         return self.view("Limit Reasons", "Vì sao CPU không chạy được xung tối đa. Đỏ = đang giới hạn, Vàng = đã xảy ra.", [
             self.card("Lý do giới hạn", ft.Icons.WARNING_AMBER, [
-                table, ft.Row([ft.OutlinedButton("Xóa log", icon=ft.Icons.DELETE_SWEEP,
+                ft.Row([table], scroll=ft.ScrollMode.AUTO), ft.Row([ft.OutlinedButton("Xóa log", icon=ft.Icons.DELETE_SWEEP,
                                                  on_click=lambda e: self.ctl.clear_limit_logs())])])])
 
     # =========================================================== c-states
@@ -815,7 +821,7 @@ class UI:
             self.muted("Bài test băm đa luồng: dùng để so trước/sau khi undervolt, không so trực tiếp với TS Bench gốc."),
             ft.Text("Lịch sử", weight=ft.FontWeight.W_600), self.bench_hist], col={"xs": 12, "lg": 6})
         scores = self.card("High Scores", ft.Icons.EMOJI_EVENTS, [
-            self.score_table, ft.TextButton("Xóa điểm cao", icon=ft.Icons.DELETE_SWEEP, on_click=self.clear_scores)],
+            ft.Row([self.score_table], scroll=ft.ScrollMode.AUTO), ft.TextButton("Xóa điểm cao", icon=ft.Icons.DELETE_SWEEP, on_click=self.clear_scores)],
             col={"xs": 12, "lg": 6})
         return self.view("TS Bench", "Kiểm tra độ ổn định và hiệu năng sau khi chỉnh.",
                          [ft.ResponsiveRow([run, scores], spacing=12, run_spacing=12)])

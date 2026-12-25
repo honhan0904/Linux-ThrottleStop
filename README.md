@@ -1,16 +1,21 @@
-# TSLinux 1.3: ThrottleStop cho Linux (tối ưu cho i7-8750H)
+# TSLinux 1.4: ThrottleStop cho Linux (tối ưu cho i7-8750H)
 
-Công cụ chỉnh CPU Intel có giao diện đồ họa, làm theo ThrottleStop 9.7.3. Có undervolt (FIVR), power limit, BD PROCHOT, clock modulation, khóa xung, Speed Shift, Power Saver, theo dõi xung nhịp, nhiệt độ, điện áp, GPU và pin, alarm, hotkey, log và TS Bench. Chỉ cần Python 3 và Tkinter.
+Công cụ chỉnh CPU Intel làm theo ThrottleStop 9.7.3, có **giao diện Material 3** (Flet, chạy trên Flutter của Google): Navigation Rail, các thẻ Card, Switch, Slider, biểu đồ, giao diện sáng/tối theo hệ thống và màu chủ đạo chọn được. Tính năng gồm undervolt (FIVR), power limit, BD PROCHOT, clock modulation, khóa xung, Speed Shift, Power Saver, theo dõi xung nhịp, nhiệt độ, điện áp, GPU và pin, alarm, hotkey, log và TS Bench.
+
+Giao diện có 9 trang: **Tổng quan**, **Điều chỉnh**, **Undervolt** (FIVR, Turbo/Cache Ratio, Speed Shift Min/Max), **Power Limit** (PL1/PL2, MMIO, PP0, PL4, TCC, cTDP, power plan), **Voltage** (bảng VID và biểu đồ), **Limits**, **C-States**, **TS Bench** và **Cài đặt**. Giao diện Tk cũ vẫn còn, chạy bằng `tslinux gui-tk`, dùng khi không có giao diện Material 3.
 
 ## Cài đặt
 
-**Từ bản phát hành:** tải file `tslinux_<version>_all.deb` trong mục [Releases](../../releases) hoặc Actions, rồi chạy:
+**Từ bản phát hành:** trong mục [Releases](../../releases) hoặc Actions có hai loại gói:
+- `tslinux_<version>_amd64.deb`: **khuyên dùng**, có sẵn ứng dụng Material 3 đã đóng gói (Flutter và Python bên trong), không cần cài thêm gì.
+- `tslinux_<version>_all.deb`: bản nhẹ, chỉ có giao diện Tk. Giao diện Material 3 sẽ tự dùng nếu máy đã cài `sudo pip install flet==0.28.3`.
+
 ```bash
-sudo apt install ./tslinux_1.3.0_all.deb
+sudo apt install ./tslinux_1.4.0_amd64.deb
 tslinux-gui                                  # hoặc mở "TSLinux" trong menu
 ```
 
-**Không dùng .deb (Fedora, Arch, …):** `sudo ./install.sh` (cần python3 và tkinter). Gỡ bằng `sudo ./install.sh --uninstall`.
+**Không dùng .deb (Fedora, Arch, …):** `sudo ./install.sh`, cần python3 cùng với Flet (`sudo pip install flet==0.28.3`) hoặc tkinter. Gỡ bằng `sudo ./install.sh --uninstall`.
 
 | Lệnh | Tác dụng |
 |---|---|
@@ -22,31 +27,51 @@ Cấu hình lưu tại `/etc/tslinux/config.json`.
 
 ## Build từ mã nguồn
 
-Không cần biên dịch, vì chương trình là một file Python. "Build" ở đây là đóng gói thành `.deb`.
-
 ```bash
 git clone https://github.com/honhan0904/Linux-ThrottleStop.git
 cd Linux-ThrottleStop
-make check      # kiểm tra cú pháp và tự test với CPU giả lập, không đụng phần cứng
-make run-sim    # mở giao diện với i7-8750H giả lập (cần python3-tk)
-make deb        # tạo dist/tslinux_<version>_all.deb (chỉ cần dpkg-deb)
-sudo apt install ./dist/tslinux_*_all.deb
+make check      # kiểm tra cú pháp và tự test CLI với CPU giả lập
+make smoke      # dựng mọi trang Material 3 và bấm thử mọi nút (dùng Flet thật nếu đã cài)
+make deb        # dist/tslinux_<version>_all.deb (chỉ cần dpkg-deb)
 ```
 
-Nếu không có `make`, chạy thẳng `./build-deb.sh`. Phiên bản được lấy từ dòng `VERSION = "..."` trong `tslinux.py`.
-
-**Tự build trên GitHub:** mỗi lần push lên `main`, GitHub Actions sẽ chạy self-test, build file `.deb` và đặt nó trong phần Artifacts của lượt chạy. Khi push một tag dạng `v*`, file `.deb` sẽ được đính kèm vào Release:
+**Chạy thử giao diện Material 3 trên máy của bạn:**
 ```bash
-git tag v1.3.0 && git push origin v1.3.0
+pip install flet==0.28.3
+make ui-sim                       # CPU i7-8750H giả lập, không cần root
+sudo -E python3 ui/main.py        # CPU thật (cần root và module msr)
+```
+
+**Đóng gói ứng dụng Material 3 thành file chạy độc lập** (giống bản trong gói `_amd64.deb`):
+```bash
+sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev \
+                 libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+pip install "flet[all]==0.28.3"
+make deb-app    # flet build linux -> ui/build/linux/tslinux, rồi dist/tslinux_<version>_amd64.deb
+```
+Lần đầu chạy, `flet build` tự tải Flutter SDK về (khoảng 1 GB).
+
+**Tự build trên GitHub:** mỗi lần push, GitHub Actions sẽ:
+1. Chạy self-test CLI và smoke test giao diện, cả với Flet giả lập lẫn Flet thật.
+2. Chạy `flet build linux`.
+3. Chụp màn hình từng trang của ứng dụng đã build, chạy ở chế độ mô phỏng trên màn hình ảo.
+4. Tạo hai gói `.deb` và đặt trong Artifacts.
+
+Khi push tag dạng `v*`, hai gói được đính kèm vào Release:
+```bash
+git tag v1.4.0 && git push origin v1.4.0
 ```
 
 ### Cấu trúc thư mục
 ```
-tslinux.py              toàn bộ chương trình (backend MSR, GUI Tkinter, CLI, daemon)
+tslinux.py              backend MSR, Controller dùng chung, CLI, daemon, giao diện Tk dự phòng
+ui/main.py              giao diện Material 3 (Flet / Flutter)
+ui/assets/icon.png      icon ứng dụng
+tests/                  smoke test giao diện (+ Flet giả lập khi máy chưa cài Flet)
 tslinux.service         systemd unit (daemon --boot)
 install.sh              cài trực tiếp, không cần .deb
 build-deb.sh            đóng gói .deb
-Makefile                deb / check / run-sim / install / clean
+Makefile                check / smoke / ui-sim / deb / app / deb-app / install / clean
 packaging/              launcher, polkit policy, .desktop, control và script của gói Debian
 .github/workflows/      CI build .deb
 ```

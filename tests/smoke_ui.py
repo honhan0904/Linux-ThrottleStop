@@ -124,6 +124,17 @@ def fire(ui, page, roots, skip=("Thoát TSLinux",)):
 THREAD_ERRORS = []
 
 
+def serialize(roots):
+    """Run Flet's own serialisation (before_update checks included) on every control tree."""
+    if not REAL:
+        return 0
+    n = 0
+    for root in roots:
+        if root is not None:
+            n += len(root._build_add_commands(indent=0, index=None, added_controls=[]))
+    return n
+
+
 def main():
     import threading
     threading.excepthook = lambda a: THREAD_ERRORS.append("%s: %s" % (a.exc_type.__name__, a.exc_value))
@@ -142,6 +153,7 @@ def main():
         ui.refresh(ui.c.tick())
         fired += fire(ui, page, [ui.views[i]])
     fired += fire(ui, page, [page.appbar] + page.controls)
+    cmds = serialize([page.appbar] + page.controls + ui.views)
     if ui.c.bench:
         while ui.c.bench.running:
             time.sleep(0.1)
@@ -151,13 +163,14 @@ def main():
     for _ in range(2):
         time.sleep(0.25)
         ui.refresh(ui.c.tick())
+    cmds += serialize([page.appbar] + page.controls + ui.views)
     assert len(ui.table.columns) == 12 and all(len(r.cells) == 12 for r in ui.table.rows), "table shape"
     ui.c.switch_profile(2, "smoke")
     assert uimain.first(ui.profile_seg.selected) == "2", ui.profile_seg.selected
     ui.exit_app()
     assert not THREAD_ERRORS, "errors in background threads: %s" % THREAD_ERRORS
-    print("smoke test OK (%s flet): %d views, %d handlers fired, status: %s" % (
-        "real" if REAL else "fake", len(ui.views), fired, ui.status_text.value))
+    print("smoke test OK (%s flet): %d views, %d handlers fired, %d controls serialised, status: %s" % (
+        "real" if REAL else "fake", len(ui.views), fired, cmds, ui.status_text.value))
 
 
 if __name__ == "__main__":
