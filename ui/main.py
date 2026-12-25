@@ -274,7 +274,7 @@ class UI:
         self.power_btn.text = "Turn Off" if on else "Turn On"
         self.power_btn.tooltip = "Đang áp dụng profile — bấm để tắt và khôi phục giá trị gốc" if on else \
             "Chưa áp dụng gì lên CPU — bấm để bật"
-        self.power_btn.style = ft.ButtonStyle(bgcolor=ft.Colors.GREEN_700 if on else ft.Colors.ERROR,
+        self.power_btn.style = ft.ButtonStyle(bgcolor=ft.Colors.GREEN_700 if on else ft.Colors.RED_700,
                                               color=ft.Colors.WHITE)
         self.page.update()
 
@@ -289,7 +289,7 @@ class UI:
 
     # ========================================================= dashboard
     def build_dashboard(self):
-        col = {"xs": 12, "sm": 6, "lg": 4, "xl": 2}
+        col = {"xs": 12, "sm": 6, "xl": 4, "xxl": 2}
         tiles = []
         self.st = {}
         for key, icon, label in (("temp", ft.Icons.THERMOSTAT, "Nhiệt độ CPU"), ("power", ft.Icons.BOLT, "Công suất gói"),
@@ -328,15 +328,15 @@ class UI:
         hi = max(c.max_turbo, 45)
         self.sl_ratio = ft.Slider(min=c.min_ratio, max=hi, divisions=hi - c.min_ratio, label="×{value}",
                                   on_change=self.on_ratio_label, on_change_end=self.on_tune, expand=True)
-        self.lb_ratio = ft.Text("", width=120, weight=ft.FontWeight.W_600)
+        self.lb_ratio = ft.Text("", width=170, weight=ft.FontWeight.W_600)
         self.sw_ss = ft.Switch(on_change=self.on_tune)
         self.sl_epp = ft.Slider(min=0, max=255, divisions=255, label="{value}", on_change=self.on_epp_label,
                                 on_change_end=self.on_tune, expand=True)
-        self.lb_epp = ft.Text("", width=170, weight=ft.FontWeight.W_600)
+        self.lb_epp = ft.Text("", width=250, weight=ft.FontWeight.W_600)
         self.sw_ps = ft.Switch(on_change=self.on_tune)
         self.sl_ps = ft.Slider(min=5, max=95, divisions=18, label="{value}%", on_change=self.on_ps_label,
                                on_change_end=self.on_tune, expand=True)
-        self.lb_ps = ft.Text("", width=120, weight=ft.FontWeight.W_600)
+        self.lb_ps = ft.Text("", width=130, weight=ft.FontWeight.W_600)
 
         def row(sw, title, sub, *rest):
             return ft.Column([ft.Row([ft.Column([ft.Text(title, weight=ft.FontWeight.W_500), self.muted(sub)],
@@ -454,7 +454,7 @@ class UI:
                 border=ft.border.only(bottom=ft.BorderSide(0.5, ft.Colors.OUTLINE_VARIANT))))
         self.fivr_status = ft.Text("", color=ft.Colors.ERROR)
         volt = self.card("Offset Voltage (FIVR)", ft.Icons.BOLT, [
-            ft.Row([self.sw_fivr, self.sw_link], wrap=True, spacing=24), *planes,
+            ft.Row([self.sw_fivr, self.sw_link], spacing=24), *planes,
             self.muted("Adaptive + Target 0 = điện áp gốc + offset (undervolt thông thường). Target > 0 = Extra Turbo "
                        "Voltage. Static khóa cứng điện áp ở Target — chỉ CPU mở khóa mới nhận. Hạ từng bước 10–20 mV."),
             self.fivr_status,
@@ -593,11 +593,11 @@ class UI:
         self.mmio_hw = self.muted("")
         pkg = self.card("Package Power Limits", ft.Icons.POWER, [
             sw("enabled", "Áp dụng Power Limits cho profile này"), self.tpl_hw,
-            ft.Row([tf("pl1", "Long Power PL1", "W"), sw("pl1_en", "Enable"), sw("pl1_clamp", "Clamp")], wrap=True, spacing=16),
+            ft.Row([tf("pl1", "Long Power PL1", "W"), sw("pl1_en", "Enable"), sw("pl1_clamp", "Clamp")], spacing=16),
             dd("tw1", "Turbo Time Limit (s)", [(t, t) for t in tws], 190),
-            ft.Row([tf("pl2", "Short Power PL2", "W"), sw("pl2_en", "Enable"), sw("pl2_clamp", "Clamp")], wrap=True, spacing=16),
+            ft.Row([tf("pl2", "Short Power PL2", "W"), sw("pl2_en", "Enable"), sw("pl2_clamp", "Clamp")], spacing=16),
             ft.Divider(height=1),
-            ft.Row([sw("lock", "Lock MSR"), sw("mmio_sync", "Sync MMIO"), sw("mmio_lock", "Lock MMIO")], wrap=True, spacing=16),
+            ft.Row([sw("lock", "Lock MSR"), sw("mmio_sync", "Sync MMIO"), sw("mmio_lock", "Lock MMIO")], spacing=16),
             self.mmio_hw,
             self.muted("Lock khóa giới hạn tới khi khởi động lại. MMIO (MCHBAR) có thể cần tham số kernel iomem=relaxed.")],
             col={"xs": 12, "lg": 6})
@@ -605,15 +605,18 @@ class UI:
         ct = ts._try(self.ctl.read_ctdp, None)
         self.ctdp_levels = ct["levels"] if ct else []
         other = self.card("PP0, PL4, TCC, cTDP", ft.Icons.TUNE, [
-            ft.Row([sw("pp0_enabled", "PP0 Power Limit"), tf("pp0", "PP0", "W", 110),
-                    dd("pp0_tw", "Time (s)", [(t, t) for t in tws], 140), sw("pp0_lock", "Lock")], wrap=True, spacing=12),
-            ft.Row([sw("current_enabled", "PP0 Current Limit / PL4"), tf("current", "Dòng", "A", 110)], wrap=True, spacing=12),
-            ft.Row([sw("tcc_en", "PROCHOT Offset (TCC)"), tf("tcc", "Offset", "°C", 110), self.tcc_lbl], wrap=True, spacing=12),
+            ft.Row([sw("pp0_enabled", "PP0 Power Limit"), sw("pp0_lock", "Lock")], spacing=16),
+            ft.Row([tf("pp0", "PP0", "W", 110), dd("pp0_tw", "Time (s)", [(t, t) for t in tws], 150)], spacing=12),
+            ft.Divider(height=1),
+            ft.Row([sw("current_enabled", "PP0 Current Limit / PL4"), tf("current", "Dòng", "A", 110)], spacing=12),
+            ft.Divider(height=1),
+            ft.Row([sw("tcc_en", "PROCHOT Offset (TCC)"), tf("tcc", "Offset", "°C", 110)], spacing=12), self.tcc_lbl,
+            ft.Divider(height=1),
             ft.Row([sw("ctdp_enabled", "TDP Level (cTDP)"),
                     dd("ctdp", "Mức", [(str(l["level"]), "%d: %.0f W ×%d" % (l["level"], l["watts"], l["ratio"]))
-                                       for l in self.ctdp_levels], 190),
-                    self.muted(("BIOS đã khóa. " if ct and ct["locked"] else "") +
-                               ("" if len(self.ctdp_levels) > 1 else "CPU chỉ có 1 mức."))], wrap=True, spacing=12)],
+                                       for l in self.ctdp_levels], 190)], spacing=12),
+            self.muted(("BIOS đã khóa. " if ct and ct["locked"] else "") +
+                       ("" if len(self.ctdp_levels) > 1 else "CPU chỉ có 1 mức."))],
             col={"xs": 12, "lg": 6})
         govs = [("", "(giữ nguyên)")] + [(g, g) for g in self.ctl.governors()]
         plan = self.card("Power plan (Linux)", ft.Icons.BATTERY_CHARGING_FULL, [
@@ -702,7 +705,7 @@ class UI:
             return ft.LineChart(
                 data_series=[ft.LineChartData(data_points=[], stroke_width=2.5, color=color, curved=True,
                                               below_line_bgcolor=ft.Colors.with_opacity(0.12, color))],
-                left_axis=ft.ChartAxis(labels_size=48, title=ft.Text(unit, size=11), title_size=18),
+                left_axis=ft.ChartAxis(labels_size=64, title=ft.Text(unit, size=11), title_size=20),
                 bottom_axis=ft.ChartAxis(labels_size=0, show_labels=False),
                 horizontal_grid_lines=ft.ChartGridLines(color=ft.Colors.OUTLINE_VARIANT, width=0.5),
                 height=200, min_x=0, max_x=150, interactive=True)
@@ -778,7 +781,7 @@ class UI:
                 spacing=12, run_spacing=12),
             ft.ResponsiveRow([
                 self.card("Giới hạn C-state", ft.Icons.LOCK_CLOCK, [
-                    ft.Row([self.dd_cst, self.sw_cst], spacing=16, wrap=True), self.cst_info,
+                    ft.Row([self.dd_cst, self.sw_cst], spacing=16), self.cst_info,
                     ft.Row([ft.FilledButton("Áp dụng", icon=ft.Icons.CHECK, on_click=self.cst_apply, disabled=locked)])],
                     col={"xs": 12, "lg": 6}),
                 self.card("Demotion / Undemotion", ft.Icons.SWAP_VERT, dem_tiles + [self.muted("Áp dụng ngay, không lưu vào profile.")],
