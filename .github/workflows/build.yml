@@ -1,8 +1,8 @@
-name: Build .deb
+name: Build
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -10,21 +10,72 @@ on:
 permissions:
   contents: write
 
+env:
+  FLET_VERSION: "0.28.3"
+
 jobs:
-  build:
+  test:
+    name: Test + .deb (all)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Self-test (simulated CPU)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: CLI self-test (simulated CPU)
         run: make check
-      - name: Build package
+      - name: UI smoke test (stand-in Flet)
+        run: python3 tests/smoke_ui.py
+      - name: UI smoke test (real Flet)
+        run: |
+          pip install "flet==${FLET_VERSION}"
+          python3 tests/smoke_ui.py
+      - name: Build .deb (no bundled app)
         run: make deb
       - uses: actions/upload-artifact@v4
         with:
-          name: tslinux-deb
+          name: tslinux-deb-all
           path: dist/*.deb
-      - name: Attach to GitHub Release (tags v*)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+
+  app:
+    name: Material 3 app (flet build linux) + .deb (amd64)
+    needs: test
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Linux build dependencies for Flutter
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev \
+               libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+      - name: Install Flet CLI
+        run: pip install "flet[all]==${FLET_VERSION}"
+      - name: flet build linux
+        env:
+          PYTHONIOENCODING: utf-8
+        run: make app
+      - name: Bundle contents
+        run: ls -la ui/build/linux
+      - name: Build .deb with bundled app
+        run: BUNDLE=ui/build/linux ./build-deb.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tslinux-deb-amd64
+          path: dist/*.deb
+
+  release:
+    name: Attach to GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, app]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
         with:
           files: dist/*.deb

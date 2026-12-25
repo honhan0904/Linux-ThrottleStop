@@ -2,14 +2,14 @@ Package: tslinux
 Version: @VERSION@
 Section: utils
 Priority: optional
-Architecture: all
-Depends: python3 (>= 3.8), python3-tk, pkexec | policykit-1, kmod
-Recommends: x11-xserver-utils, dmidecode
+Architecture: @ARCH@
+Depends: @DEPENDS@
+Recommends: x11-xserver-utils, dmidecode@RECOMMENDS@
 Maintainer: TSLinux <tslinux@localhost>
 Description: ThrottleStop-style CPU tuning for Intel CPUs on Linux
- GUI to undervolt (FIVR offsets), set power limits (PL1/PL2, MMIO),
- BD PROCHOT, C1E, SpeedStep, clock modulation, multiplier, Speed Shift EPP,
- turbo ratio limits and TCC offset, with per-core monitoring, limit
- reasons, C-state residency, profiles, logging and a benchmark.
- Includes hotkeys, alarms, Power Saver, GPU/battery monitoring and logging.
- Tuned for Intel Core i7-8750H (Coffee Lake H).
+ Material 3 GUI to undervolt (FIVR offsets), set power limits (PL1/PL2,
+ MMIO), BD PROCHOT, C1E, SpeedStep, clock modulation, multiplier, Speed
+ Shift EPP, turbo/cache ratio limits and TCC offset, with per-core
+ monitoring, voltage charts, limit reasons, C-state residency, profiles,
+ hotkeys, alarms, Power Saver, GPU/battery monitoring, logging and a
+ benchmark. Tuned for Intel Core i7-8750H (Coffee Lake H).

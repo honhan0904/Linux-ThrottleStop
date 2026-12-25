@@ -17,7 +17,7 @@ import os, sys, json, time, struct, glob, math, threading, argparse, mmap
 import hashlib, random, datetime, copy, subprocess
 
 APP = "TSLinux"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 SYS_CONFIG = "/etc/tslinux/config.json"
 USER_CONFIG = os.path.expanduser("~/.config/tslinux/config.json")
 STATE_DIR = "/var/lib/tslinux"
@@ -1011,6 +1011,7 @@ DEFAULT_OPTIONS = {
                 "profile4": "ctrl+alt+4", "toggle": "ctrl+alt+0", "show": "ctrl+alt+t"},
     "on_top": False, "minimize_on_close": False, "title_info": True, "dark": False,
     "safe_start": True, "stop_data": False, "bench_scores": {},
+    "theme_mode": "system", "seed": "teal",
 }
 
 
@@ -1036,8 +1037,11 @@ def load_config(ctl, simulate):
             q["name"] = n
             profs.append(q)
         cfg = {"version": 1, "active_profile": 0, "profiles": profs}
-    opts = dict(DEFAULT_OPTIONS)
-    opts.update(cfg.get("options", {}))
+    opts = copy.deepcopy(DEFAULT_OPTIONS)
+    raw = cfg.get("options", {})
+    opts.update(raw)
+    if "theme_mode" not in raw and raw.get("dark"):
+        opts["theme_mode"] = "dark"
     cfg["options"] = opts
     # fill keys added in newer versions
     for i, p in enumerate(cfg["profiles"]):
@@ -1448,6 +1452,337 @@ def cmd_daemon(ctl, simulate, boot=False):
         except Exception as e:  # keep the daemon alive
             print("error: %s" % e, flush=True)
         time.sleep(max(1, cfg["options"].get("reapply_s", 5)))
+
+
+# ========================================================== controller ==
+class Controller:
+    """UI-independent behaviour shared by the GUIs: applying profiles, Turn On/Off, Power Saver,
+    AC / battery / low-battery rules, alarms, resume detection, CSV log, hotkeys, bench stats.
+    Every public method takes self.lock, so UI callbacks and the monitor thread can both call in."""
+
+    def __init__(self, ctl, simulate, notify=None):
+        self.ctl = ctl
+        self.simulate = simulate
+        self.cfg = load_config(ctl, simulate)
+        self.opts = self.cfg["options"]
+        self.notify = notify or (lambda msg, warn=False: None)
+        self.on_profile_changed = lambda: None
+        self.on_hotkey_show = lambda: None
+        self.on_turned = lambda: None
+        self.lock = threading.RLock()
+        self.mon = Monitor(ctl)
+        self.sys = SysInfo(simulate, self.opts["gpu_monitor"])
+        self.snapshot = ctl.snapshot()
+        self.last_apply = 0
+        self.last_tick = time.time()
+        self.auto_state = self._auto_state()
+        self.battery_since = None
+        self.alarm_active = False
+        self.ps_active = False
+        self.log_fh = None
+        self.confirmed_fivr = fivr_values(self.prof())
+        self.bench = None
+        self.bench_stats = None
+        self.hk = None
+        self.last = None
+        self.extra = {}
+
+    def start(self):
+        for w in self.ctl.warnings():
+            self.notify(w, True)
+        if self.opts["turned_on"]:
+            self.apply_now(show=True)
+        self.start_hotkeys()
+
+    # ---------------------------------------------------- basics
+    def prof(self):
+        return self.cfg["profiles"][self.cfg["active_profile"]]
+
+    def T(self, c):
+        return c * 9 / 5 + 32 if self.opts["fahrenheit"] else c
+
+    def unit(self):
+        return "°F" if self.opts["fahrenheit"] else "°C"
+
+    def save(self):
+        try:
+            save_config(self.cfg)
+        except OSError as e:
+            self.notify("Không lưu được cấu hình: %s" % e, True)
+
+    def _auto_state(self):
+        ac = on_ac_power()
+        b = battery_percent()
+        return ac, (ac is False and b is not None and b <= self.opts.get("low_batt_pct", 20))
+
+    # ---------------------------------------------------- actions
+    def commit(self):
+        """Save the profile after an edit and apply it if TSLinux is turned on."""
+        with self.lock:
+            self.save()
+            if self.opts["turned_on"]:
+                return self.apply_now(show=True)
+            self.notify("Đã lưu. Bật 'Turn On' để áp dụng lên CPU.")
+            return []
+
+    def switch_profile(self, i, reason=""):
+        with self.lock:
+            cmd = self.opts.get("run_program", "").strip()
+            if cmd:
+                try:
+                    env = dict(os.environ, TSLINUX_PROFILE=str(i + 1),
+                               TSLINUX_PROFILE_NAME=self.cfg["profiles"][i]["name"])
+                    subprocess.Popen(cmd, shell=True, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except OSError as e:
+                    self.notify("Run Program lỗi: %s" % e, True)
+            self.cfg["active_profile"] = i
+            self.ps_active = False
+            self.save()
+            if self.opts["turned_on"]:
+                self.apply_now(show=False)
+            self.notify("Profile %d — %s%s" % (i + 1, self.prof()["name"], (" (%s)" % reason) if reason else ""))
+        self.on_profile_changed()
+
+    def toggle_on(self):
+        with self.lock:
+            self.opts["turned_on"] = not self.opts["turned_on"]
+            self.save()
+            if self.opts["turned_on"]:
+                self.snapshot = self.ctl.snapshot()
+                self.apply_now(show=True)
+            else:
+                self.ps_active = False
+                errs = self.ctl.restore(self.snapshot)
+                self.notify("Đã tắt và khôi phục giá trị gốc." + (" Lỗi: " + "; ".join(errs) if errs else ""),
+                            bool(errs))
+        self.on_turned()
+
+    def _ps_cap(self):
+        try:
+            if self.ctl.hwp:
+                self.ctl.cap_ratio(self.ctl.min_ratio)
+            else:
+                self.ctl.set_multiplier(self.ctl.min_ratio)
+        except (MSRError, OSError) as e:
+            self.notify("Power Saver: %s" % e, True)
+
+    def apply_now(self, show=False):
+        with self.lock:
+            p = self.prof()
+            fv = fivr_values(p)
+            if p["fivr"]["enabled"] and fv != self.confirmed_fivr and self.opts.get("safe_start", True):
+                mark_fivr_pending(self.simulate)
+                t = threading.Timer(120, self._confirm_fivr, args=(fv,))
+                t.daemon = True
+                t.start()
+            msgs = apply_profile(self.ctl, p)
+            if self.ps_active:
+                self._ps_cap()
+            self.last_apply = time.time()
+            if show:
+                if msgs:
+                    self.notify(" | ".join(msgs), True)
+                else:
+                    self.notify("Đã áp dụng profile %d — %s" % (self.cfg["active_profile"] + 1, p["name"]))
+            return msgs
+
+    def _confirm_fivr(self, fv):
+        with self.lock:
+            if fivr_values(self.prof()) == fv:
+                self.confirmed_fivr = fv
+                clear_fivr_pending()
+
+    def sync_profiles(self):
+        with self.lock:
+            for i in range(1, 4):
+                name = self.cfg["profiles"][i]["name"]
+                self.cfg["profiles"][i] = copy.deepcopy(self.cfg["profiles"][0])
+                self.cfg["profiles"][i]["name"] = name
+            self.save()
+        self.on_profile_changed()
+
+    def options_changed(self):
+        """Call after editing self.opts from a settings screen."""
+        with self.lock:
+            if self.log_fh:
+                self.log_fh.close()
+                self.log_fh = None
+            self.sys.nvidia = self.opts["gpu_monitor"]
+            self.auto_state = None
+            self.start_hotkeys()
+            self.save()
+
+    # ---------------------------------------------------- hotkeys
+    def start_hotkeys(self):
+        if self.hk:
+            self.hk.stop = True
+            self.hk = None
+        if self.opts["hotkeys_enabled"] and not self.simulate:
+            self.hk = HotkeyListener(self.opts["hotkeys"], self._hotkey)
+
+    def _hotkey(self, name):
+        try:
+            if name.startswith("profile"):
+                self.switch_profile(int(name[-1]) - 1, "hotkey")
+            elif name == "toggle":
+                self.toggle_on()
+            elif name == "show":
+                self.on_hotkey_show()
+        except Exception as e:
+            self.notify("Hotkey lỗi: %s" % e, True)
+
+    # ---------------------------------------------------- bench
+    def start_bench(self, size, threads):
+        with self.lock:
+            if self.bench and self.bench.running:
+                return False
+            self.bench = Bench(size, int(threads))
+            self.bench.size = size
+            self.bench_stats = dict(n=0, fid=0.0, max_t=0, w=0.0)
+            self.bench.start()
+            return True
+
+    def bench_summary(self):
+        bs = self.bench_stats or {}
+        return dict(fid=bs["fid"] / bs["n"] if bs.get("n") else 0.0, max_t=bs.get("max_t", 0), w=bs.get("w", 0.0))
+
+    def finish_bench(self):
+        """Call once when the running bench ends. Returns (history line, new_record)."""
+        with self.lock:
+            b = self.bench
+            s = self.bench_summary()
+            key = "%s x%d" % (b.size, b.threads)
+            line = "%s %s %-11s %.3f s  FID %.2f  %d%s" % (
+                datetime.datetime.now().strftime("%H:%M:%S"), "DỪNG" if b.stop_flag else "XONG", key,
+                b.elapsed(), s["fid"], self.T(s["max_t"]), self.unit())
+            scores = self.opts.setdefault("bench_scores", {})
+            record = False
+            if not b.stop_flag and (key not in scores or b.elapsed() < scores[key]["time"]):
+                scores[key] = dict(time=round(b.elapsed(), 3), fid=round(s["fid"], 2), temp=int(s["max_t"]),
+                                   profile=self.cfg["active_profile"] + 1,
+                                   date=datetime.datetime.now().strftime("%Y-%m-%d"))
+                self.save()
+                record = True
+            self.bench_stats = None
+            return line, record
+
+    # ---------------------------------------------------- periodic work
+    def tick(self):
+        """One monitoring step. Returns the Monitor result (or None); extra info is in self.extra."""
+        with self.lock:
+            return self._tick()
+
+    def _tick(self):
+        o = self.opts
+        now = time.time()
+        gap = now - self.last_tick
+        self.last_tick = now
+        if gap > max(10.0, 3 * o["interval_ms"] / 1000.0):
+            self.mon.prev = None
+            if o["turned_on"]:
+                self.apply_now(show=False)
+                self.notify("Phát hiện resume/sleep (%.0f s) – đã áp dụng lại profile." % gap)
+        st = self._auto_state()
+        if st != self.auto_state:
+            self.auto_state = st
+            target = pick_profile(self.cfg)
+            if target != self.cfg["active_profile"]:
+                self.switch_profile(target, "pin yếu" if st[1] else ("AC" if st[0] else "pin"))
+        ac = st[0]
+        if ac is False:
+            self.battery_since = self.battery_since or now
+            if o["dc_turnoff_s"] > 0 and o["turned_on"] and now - self.battery_since >= o["dc_turnoff_s"]:
+                self.toggle_on()
+                self.notify("Đã Turn Off sau %d s dùng pin." % o["dc_turnoff_s"])
+        else:
+            self.battery_since = None
+        if o["turned_on"] and now - self.last_apply >= max(1, o["reapply_s"]):
+            self.apply_now(show=False)
+
+        bi = battery_info()
+        self.extra = dict(ac=ac, bat=bi, stop_data=o["stop_data"], gpu_text=self.sys.gpu_text(),
+                          gpu_temp=self.sys.gpu_temp(), ddr=self.sys.ddr, uptime=uptime_str())
+        if o["stop_data"]:
+            return None
+        r = self.mon.update()
+        if not r:
+            return None
+        p = self.prof()
+        ps = p["power_saver"]
+        if o["turned_on"] and ps["enabled"]:
+            if r["avg_c0"] < ps["c0"] and not self.ps_active:
+                self.ps_active = True
+                self._ps_cap()
+            elif r["avg_c0"] > ps["c0"] + 10 and self.ps_active:
+                self.ps_active = False
+                self.apply_now(show=False)
+        elif self.ps_active:
+            self.ps_active = False
+            if o["turned_on"]:
+                self.apply_now(show=False)
+
+        alarm = o["temp_alarm"]
+        gt = self.extra["gpu_temp"]
+        flags = dict(r["flags"])
+        flags["ps"] = self.ps_active
+        cpu_alarm = r["pkg_temp"] >= alarm
+        gpu_alarm = bool(o["gpu_monitor"] and gt is not None and gt >= o["gpu_alarm"])
+        flags["alarm"] = cpu_alarm or gpu_alarm
+        if flags["alarm"] and not self.alarm_active:
+            self.alarm_active = True
+            what = ("CPU %.0f%s" % (self.T(r["pkg_temp"]), self.unit())) if cpu_alarm else ("GPU %.0f°C" % gt)
+            self.notify("CẢNH BÁO nhiệt độ: %s" % what, True)
+            ap = o.get("alarm_profile", -1)
+            if ap >= 0 and ap != self.cfg["active_profile"]:
+                self.switch_profile(ap, "alarm")
+        elif not flags["alarm"] and r["pkg_temp"] < alarm - 5 and (gt is None or gt < o["gpu_alarm"] - 5):
+            self.alarm_active = False
+        self.extra["flags"] = flags
+        self.extra["title"] = "%.0f%s  %.2f GHz  %s  —  %s" % (
+            self.T(r["pkg_temp"]), self.unit(), r["avg_fid"] / 10.0,
+            "%.1f W" % r["w_pkg"] if r["w_pkg"] is not None else "–", APP)
+        if o["log_enabled"]:
+            self.write_log(r, bi, gt)
+        if self.bench_stats is not None:
+            bs = self.bench_stats
+            bs["n"] += 1
+            bs["fid"] += r["avg_fid"]
+            bs["max_t"] = max(bs["max_t"], r["pkg_temp"])
+            bs["w"] = max(bs["w"], r["w_pkg"] or 0)
+        self.last = r
+        return r
+
+    def write_log(self, r, bi, gt):
+        try:
+            if not self.log_fh:
+                path = self.opts["log_path"]
+                os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+                new = not os.path.exists(path)
+                self.log_fh = open(path, "a", buffering=1)
+                if new:
+                    self.log_fh.write("time,profile,fid,c0,mod,pkg_temp,vid,pkg_w,pp0_w,gpu_w,"
+                                      "gpu_temp,battery_pct,battery_w,flags\n")
+            fl = "+".join(k for k, v in r["flags"].items() if v)
+            self.log_fh.write("%s,%d,%.2f,%.1f,%.1f,%d,%.4f,%.2f,%.2f,%.2f,%s,%s,%s,%s\n" % (
+                datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), self.cfg["active_profile"] + 1,
+                r["avg_fid"], r["avg_c0"], r["cpus"][0]["mod"], r["pkg_temp"], r["vid"],
+                r["w_pkg"] or 0, r["w_pp0"] or 0, r["w_pp1"] or 0, "" if gt is None else "%.0f" % gt,
+                "" if not bi or bi["percent"] is None else bi["percent"],
+                "" if not bi or not bi["watts"] else "%.2f" % bi["watts"], fl))
+        except OSError as e:
+            self.opts["log_enabled"] = False
+            self.notify("Không ghi được log: %s" % e, True)
+
+    def close(self):
+        with self.lock:
+            if self.hk:
+                self.hk.stop = True
+            if self.bench:
+                self.bench.stop_flag = True
+            if self.log_fh:
+                self.log_fh.close()
+                self.log_fh = None
+            self.save()
 
 
 # ============================================================= hotkeys ==
@@ -2881,10 +3216,28 @@ def run_gui(ctl, simulate):
     root.mainloop()
 
 
+def run_material_gui(simulate):
+    """Start the Material 3 (Flet) interface if Flet and ui/main.py are available."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    ui = os.path.join(here, "ui", "main.py")
+    try:
+        import flet  # noqa: F401
+    except ImportError:
+        return False
+    if not os.path.exists(ui):
+        return False
+    if simulate:
+        os.environ["TSLINUX_SIMULATE"] = "1"
+    import runpy
+    sys.path.insert(0, here)
+    runpy.run_path(ui, run_name="__main__")
+    return True
+
+
 # ---------------------------------------------------------------- main --
 def main():
     ap = argparse.ArgumentParser(description="%s %s — ThrottleStop-style tuning for Intel CPUs on Linux" % (APP, VERSION))
-    ap.add_argument("command", nargs="?", default="gui", choices=["gui", "status", "apply", "daemon"])
+    ap.add_argument("command", nargs="?", default="gui", choices=["gui", "gui-tk", "status", "apply", "daemon"])
     ap.add_argument("--simulate", action="store_true", help="dùng CPU giả lập, không đụng phần cứng")
     ap.add_argument("--profile", type=int, help="số profile 1-4 (cho lệnh apply)")
     ap.add_argument("--boot", action="store_true", help="(daemon) chỉ chạy khi apply_at_boot bật")
@@ -2914,6 +3267,8 @@ def main():
         sys.exit(1 if msgs else 0)
     elif a.command == "daemon":
         cmd_daemon(ctl, a.simulate, boot=a.boot)
+    elif a.command == "gui" and run_material_gui(a.simulate):
+        pass
     else:
         run_gui(ctl, a.simulate)
 
